@@ -1,0 +1,206 @@
+<title>Corduroy</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* Layout: a narrow instrument panel on the left, the canvas filling the rest;
+     on a phone the canvas sits on top and the panel scrolls beneath it. */
+  @font-face { font-family: "Future Rerun"; src: url("fonts/FutureRerun-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Jobbing"; src: url("fonts/Jobbing-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  :root {
+    --ground: #151412;
+    --sheet: #1c1b18;
+    --rule: #2d2b27;
+    --text: #e7e1d4;
+    --dim: #8e887c;
+    --accent: #e8bf57;
+    --display: "Future Rerun", "Jobbing", system-ui, sans-serif;
+    --ui: "Jobbing", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--ground); color: var(--text); font: 400 13px/1.4 var(--ui); }
+  button, input, select { font: inherit; color: inherit; }
+  .app { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
+  .panel { overflow-y: auto; border-right: 1px solid var(--rule); padding-block: 18px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 16px; display: flex; flex-direction: column; gap: 22px; }
+  .stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .brand h1 { margin: 0; font: 400 46px/0.9 var(--display); letter-spacing: 0.01em; color: var(--accent); }
+  .brand p { margin: 8px 0 0; color: var(--dim); max-width: 34ch; }
+
+  section { display: flex; flex-direction: column; gap: 10px; }
+  section > h2 { margin: 0; display: flex; align-items: center; gap: 10px; font: 600 10.5px/1 var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  section > h2::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+
+  .row { display: grid; grid-template-columns: 74px 1fr 40px; align-items: center; gap: 10px; }
+  .row label { color: var(--dim); }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; margin: 0; }
+  input[type=range]::-webkit-slider-runnable-track { height: 2px; background: var(--rule); }
+  input[type=range]::-moz-range-track { height: 2px; background: var(--rule); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 18px; margin-top: -8px; background: var(--text); border: 0; border-radius: 1px; }
+  input[type=range]::-moz-range-thumb { width: 10px; height: 18px; background: var(--text); border: 0; border-radius: 1px; }
+  input[type=range]:focus-visible::-webkit-slider-thumb { background: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip, .btn { border: 1px solid var(--rule); background: var(--sheet); border-radius: 3px; padding: 6px 10px; cursor: pointer; }
+  .chip:hover, .btn:hover { border-color: var(--dim); }
+  .chip[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+  .note { margin: 0; color: var(--dim); font-size: 12px; min-height: 2.8em; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .text { width: 100%; box-sizing: border-box; background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 6px 10px; text-transform: uppercase; letter-spacing: 0.1em; }
+
+  .seg { display: flex; border: 1px solid var(--rule); border-radius: 3px; overflow: hidden; }
+  .seg button { flex: 1; background: var(--sheet); border: 0; border-left: 1px solid var(--rule); padding: 6px 4px; cursor: pointer; color: var(--dim); }
+  .seg button:first-child { border-left: 0; }
+  .seg button[aria-pressed=true] { background: var(--text); color: var(--ground); }
+
+  .facerow { display: grid; grid-template-columns: 74px 1fr; gap: 10px; align-items: start; }
+  .facerow .who { display: flex; gap: 8px; align-items: center; color: var(--dim); padding-top: 5px; }
+  .facerow .who svg { flex: none; }
+  .modes { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
+  .modes button { aspect-ratio: 1; padding: 0; border: 1px solid var(--rule); background: var(--sheet); border-radius: 2px; cursor: pointer; display: grid; place-items: center; }
+  .modes button svg { width: 70%; height: 70%; }
+  .modes button[aria-pressed=true] { border-color: var(--accent); background: #000; }
+
+  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .swatches button { height: 34px; border: 1px solid var(--rule); border-radius: 3px; cursor: pointer; padding: 0; position: relative; overflow: hidden; }
+  .swatches button span { position: absolute; left: 6px; bottom: 3px; font-size: 10px; letter-spacing: 0.04em; }
+  .swatches button[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .colours { display: flex; gap: 14px; align-items: center; color: var(--dim); }
+  .colours label { display: flex; gap: 6px; align-items: center; }
+  input[type=color] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--rule); background: none; border-radius: 3px; }
+
+  .steppers { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stepper { display: flex; align-items: center; border: 1px solid var(--rule); border-radius: 3px; }
+  .stepper b { font-weight: 500; color: var(--dim); padding: 0 6px 0 8px; }
+  .stepper button { background: none; border: 0; width: 26px; height: 28px; cursor: pointer; }
+  .stepper output { min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+
+  /* the tool bar and the readouts float on the canvas */
+  .tools { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 2px; padding: 3px; background: #0d0d0ccc; backdrop-filter: blur(6px); border: 1px solid #ffffff1c; border-radius: 6px; }
+  .tools button { border: 0; background: none; color: #cfc9bc; padding: 7px 11px; border-radius: 4px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+  .tools button kbd { font: 500 10px var(--ui); color: #7d776c; }
+  .tools button[aria-pressed=true] { background: #e7e1d4; color: #121211; }
+  .tools button[aria-pressed=true] kbd { color: #6b665c; }
+  .hud { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); display: flex; gap: 4px; }
+  .hud button { background: #0d0d0ccc; border: 1px solid #ffffff1c; color: #cfc9bc; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+  .hud button:disabled { opacity: 0.4; cursor: default; }
+  .hint { position: absolute; left: max(14px, env(safe-area-inset-left, 0px)); top: calc(14px + env(safe-area-inset-top, 0px)); margin: 0; max-width: 38ch; padding: 6px 9px; background: #0d0d0ccc; border-radius: 4px; color: #b9b3a6; font-size: 12px; pointer-events: none; }
+  .toast { position: absolute; left: 50%; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: #e7e1d4; color: #121211; padding: 6px 12px; border-radius: 4px; font-size: 12px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+
+  @media (max-width: 760px) {
+    html, body { height: auto; }
+    .app { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; }
+    .stage { order: -1; height: 64vh; min-height: 340px; position: sticky; top: 0; z-index: 2; }
+    .panel { border-right: 0; padding-right: max(16px, env(safe-area-inset-right, 0px)); overflow: visible; }
+    .brand h1 { font-size: 38px; }
+    .tools button { padding: 7px 8px; }
+    .tools button kbd { display: none; }
+    .hint { display: none; }
+  }
+  @media (max-width: 760px) and (max-height: 700px) { .stage { position: relative; } }
+</style>
+
+<div class="app">
+  <aside class="panel" aria-label="Controls">
+    <header class="brand">
+      <h1>Corduroy</h1>
+      <p>Striped solids on an axonometric grid. Build on the canvas, then change how every face is drawn.</p>
+    </header>
+
+    <section>
+      <h2>Start from</h2>
+      <div class="chips" id="recipes"></div>
+      <p class="note" id="recipe-note"></p>
+      <input class="text" id="glyph-text" maxlength="12" value="CORD" aria-label="Glyph word" hidden>
+      <div class="actions">
+        <button class="btn primary" id="regen" title="New arrangement from the same recipe (N)">New arrangement</button>
+        <button class="btn" id="restyle" title="New faces, palette and ground, same shapes (R)">Restyle</button>
+        <button class="btn" id="clear">Clear</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Faces</h2>
+      <div id="faces"></div>
+    </section>
+
+    <section>
+      <h2>Lines</h2>
+      <div class="row"><label for="l-density">Density</label><input type="range" id="l-density" data-bind="lines.density" min="1" max="12" step="0.5"><output></output></div>
+      <div class="row"><label for="l-ink">Weight</label><input type="range" id="l-ink" data-bind="lines.ink" min="0.1" max="0.9" step="0.01" data-fmt="pct"><output></output></div>
+      <div class="row"><label for="l-taper">Taper</label><input type="range" id="l-taper" data-bind="lines.taper" min="-1" max="1" step="0.01" data-fmt="signed"><output></output></div>
+      <div class="row"><label for="l-phase">Shift</label><input type="range" id="l-phase" data-bind="lines.phase" min="0" max="1" step="0.01" data-fmt="pct"><output></output></div>
+    </section>
+
+    <section>
+      <h2>Colour</h2>
+      <div class="swatches" id="palettes"></div>
+      <div class="colours">
+        <label>Paper <input type="color" id="c-paper" data-bind="color.paper"></label>
+        <label>Ink <input type="color" id="c-ink" data-bind="color.ink"></label>
+      </div>
+      <div class="row"><label for="c-a">Shade X</label><input type="range" id="c-a" data-bind="color.shadeA" min="0" max="0.9" step="0.01" data-fmt="pct"><output></output></div>
+      <div class="row"><label for="c-b">Shade Y</label><input type="range" id="c-b" data-bind="color.shadeB" min="0" max="0.9" step="0.01" data-fmt="pct"><output></output></div>
+      <div class="row"><label for="c-body">Body</label><input type="range" id="c-body" data-bind="color.body" min="0" max="1" step="0.01" data-fmt="pct"><output></output></div>
+    </section>
+
+    <section>
+      <h2>Ground</h2>
+      <div class="seg" data-bind="field.mode" data-opts="none:Plain,vertical:Vertical,horizontal:Level,x:Along X,y:Along Y"></div>
+      <div class="row"><label for="f-strength">Strength</label><input type="range" id="f-strength" data-bind="field.strength" min="0.05" max="1" step="0.01" data-fmt="pct"><output></output></div>
+      <div class="row"><label for="f-gap">Gap</label><input type="range" id="f-gap" data-bind="field.gap" min="0" max="2" step="0.05"><output></output></div>
+    </section>
+
+    <section>
+      <h2>View</h2>
+      <div class="seg" data-bind="view.proj" data-opts="axo:Axonometric,oblique:Oblique"></div>
+      <div class="row" data-show="axo"><label for="v-theta">Turn</label><input type="range" id="v-theta" data-bind="view.theta" min="0" max="360" step="1" data-fmt="deg"><output></output></div>
+      <div class="row" data-show="axo"><label for="v-elev">Tilt</label><input type="range" id="v-elev" data-bind="view.elev" min="5" max="85" step="0.5" data-fmt="deg"><output></output></div>
+      <div class="row" data-show="oblique"><label for="v-ang">Angle</label><input type="range" id="v-ang" data-bind="view.obAngle" min="-180" max="180" step="1" data-fmt="deg"><output></output></div>
+      <div class="row" data-show="oblique"><label for="v-dep">Depth</label><input type="range" id="v-dep" data-bind="view.obDepth" min="0.1" max="1.2" step="0.01"><output></output></div>
+      <div class="chips" id="views"></div>
+    </section>
+
+    <section>
+      <h2>Motion</h2>
+      <div class="row"><label for="a-flow">Flow</label><input type="range" id="a-flow" data-bind="anim.flow" min="-1.5" max="1.5" step="0.05" data-fmt="signed"><output></output></div>
+      <div class="row"><label for="a-wave">Wave</label><input type="range" id="a-wave" data-bind="anim.wave" min="0" max="2" step="0.05"><output></output></div>
+      <div class="row"><label for="a-turn">Spin</label><input type="range" id="a-turn" data-bind="anim.turn" min="-1" max="1" step="0.05" data-fmt="signed"><output></output></div>
+      <label class="colours"><input type="checkbox" id="a-ground" data-bind="field.flows"> The ground flows too</label>
+    </section>
+
+    <section>
+      <h2>Brush</h2>
+      <div class="steppers" id="brush"></div>
+      <p class="note">The size of each new block. Ribbon uses the depth as its width.</p>
+    </section>
+
+    <section>
+      <h2>Export</h2>
+      <div class="actions">
+        <button class="btn" id="svg">SVG</button>
+        <button class="btn" id="png">PNG ×3</button>
+      </div>
+    </section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <canvas id="cv" aria-label="Drawing canvas"></canvas>
+    <p class="hint" id="hint"></p>
+    <div class="hud">
+      <button id="undo" title="Undo (⌘Z)">Undo</button>
+      <button id="redo" title="Redo (⇧⌘Z)">Redo</button>
+      <button id="fit" title="Fit to view (F)">Fit</button>
+      <button id="play" title="Pause or play motion (space)" hidden>Pause</button>
+    </div>
+    <div class="tools" id="tools" role="toolbar" aria-label="Tools"></div>
+    <div class="toast" id="toast" role="status"></div>
+  </main>
+</div>
+
+<script src="corduroy.js"></script>
+<script src="app.js"></script>
