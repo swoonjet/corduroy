@@ -370,7 +370,15 @@ function frame(S, W, H, time = 0) {
     const h = corners[si];
     if (h.length >= 3) {
       if (gap > 0.2 && flat < 0) ops.push({ k: 'stroke', ring: h, c: C.paper, w: gap });
-      ops.push({ k: 'fill', rings: [h], c: C.paper });
+      // Blank out what's behind, pulled in half a pixel so the edge doesn't
+      // nick the stripes of a neighbouring block (which would show as a seam).
+      const cx = h.reduce((t, q) => t + q[0], 0) / h.length;
+      const cy = h.reduce((t, q) => t + q[1], 0) / h.length;
+      const inset = gap > 0.2 ? h : h.map(([x, y]) => {
+        const l = Math.hypot(x - cx, y - cy) || 1;
+        return [x + ((cx - x) / l) * 0.35, y + ((cy - y) / l) * 0.35];
+      });
+      ops.push({ k: 'fill', rings: [inset], c: C.paper });
     }
     const wave = S.anim.wave * (rank / Math.max(1, seq.length - 1));
     const phase = (((L.phase + flow + wave) % 1) + 1) % 1;
@@ -387,6 +395,7 @@ function frame(S, W, H, time = 0) {
       ek[k] = 1;
       const to = (st) => P([base[0] + st[0] * ej[0] + st[1] * ek[0], base[1] + st[0] * ej[1] + st[1] * ek[1], base[2] + st[0] * ej[2] + st[1] * ek[2]]);
       const Lf = [b.s[j], b.s[k]];
+      if (flat < 0 && covered(solids, si, i, base[i], cam.V[i] > 0 ? 1 : -1, b, j, k)) continue;
       const poly = square(0, 0, Lf[0], Lf[1]).map(to);
       faces.push({ si, i, plane: base[i], poly });
       const mode = b.st?.[AXES[i]] ?? S.faces[AXES[i]];
@@ -396,6 +405,20 @@ function frame(S, W, H, time = 0) {
     }
   });
   return { ops, faces, origin, scale, cam, seq };
+}
+
+/**
+ * Is this face buried against neighbouring boxes? Checked cell by cell, since
+ * everything sits on whole units. Buried faces are skipped: drawn, their edges
+ * would show as faint seams between blocks.
+ */
+function covered(solids, si, i, plane, side, b, j, k) {
+  const touching = solids.filter((o, n) => n !== si && !o.s.includes(0) && (side > 0 ? o.p[i] === plane : o.p[i] + o.s[i] === plane));
+  if (!touching.length) return false;
+  for (let u = b.p[j]; u < b.p[j] + b.s[j]; u++)
+    for (let v = b.p[k]; v < b.p[k] + b.s[k]; v++)
+      if (!touching.some((o) => o.p[j] <= u && u < o.p[j] + o.s[j] && o.p[k] <= v && v < o.p[k] + o.s[k])) return false;
+  return true;
 }
 
 /** The ground behind everything: plain, or stripes lined up with the grid. */
