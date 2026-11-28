@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Corduroy</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
@@ -84,11 +85,18 @@
   .tools button kbd { font: 500 10px var(--ui); color: #7d776c; }
   .tools button[aria-pressed=true] { background: #e7e1d4; color: #121211; }
   .tools button[aria-pressed=true] kbd { color: #6b665c; }
+  .opts { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(62px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 6px; align-items: center; padding: 4px 6px; background: #0d0d0ccc; backdrop-filter: blur(6px); border: 1px solid #ffffff1c; border-radius: 6px; color: #cfc9bc; white-space: nowrap; max-width: calc(100% - 24px); overflow-x: auto; }
+  .opts[hidden] { display: none; }
+  .opts .stepper { border-color: #ffffff1c; }
+  .opts .stepper b { color: #8e887c; }
+  .opts .muted { color: #8e887c; padding: 0 6px; }
+  .opts .act { background: none; border: 1px solid #ffffff1c; border-radius: 3px; padding: 5px 9px; cursor: pointer; }
+  .opts .act:hover { border-color: #8e887c; }
   .hud { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); display: flex; gap: 4px; }
   .hud button { background: #0d0d0ccc; border: 1px solid #ffffff1c; color: #cfc9bc; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
   .hud button:disabled { opacity: 0.4; cursor: default; }
   .hint { position: absolute; left: max(14px, env(safe-area-inset-left, 0px)); top: calc(14px + env(safe-area-inset-top, 0px)); margin: 0; max-width: 38ch; padding: 6px 9px; background: #0d0d0ccc; border-radius: 4px; color: #b9b3a6; font-size: 12px; pointer-events: none; }
-  .toast { position: absolute; left: 50%; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: #e7e1d4; color: #121211; padding: 6px 12px; border-radius: 4px; font-size: 12px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+  .toast { position: absolute; left: 50%; bottom: calc(110px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: #e7e1d4; color: #121211; padding: 6px 12px; border-radius: 4px; font-size: 12px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
   .toast.on { opacity: 1; }
 
   @media (max-width: 760px) {
@@ -174,12 +182,6 @@
     </section>
 
     <section>
-      <h2>Brush</h2>
-      <div class="steppers" id="brush"></div>
-      <p class="note">The size of each new block. Ribbon uses the depth as its width.</p>
-    </section>
-
-    <section>
       <h2>Export</h2>
       <div class="actions">
         <button class="btn" id="svg">SVG</button>
@@ -197,6 +199,7 @@
       <button id="fit" title="Fit to view (F)">Fit</button>
       <button id="play" title="Pause or play motion (space)" hidden>Pause</button>
     </div>
+    <div class="opts" id="opts" role="toolbar" aria-label="Tool options" hidden></div>
     <div class="tools" id="tools" role="toolbar" aria-label="Tools"></div>
     <div class="toast" id="toast" role="status"></div>
   </main>

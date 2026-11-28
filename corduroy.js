@@ -584,6 +584,8 @@ const RECIPES = {
         }
         dir = dir[0] === 0 ? [R.pick([-1, 1]), 0] : [0, R.pick([-1, 1, 1])];
       }
+      // One group, so the whole ribbon is selected, moved and widened together.
+      for (const b of out) b.g = 1;
       return out;
     },
     style: { faces: { x: 'v', y: 'off', z: 'u' }, field: { mode: 'none', gap: 0.2, strength: 0.25 }, view: { proj: 'oblique', obAngle: 40, obDepth: 0.75 }, lines: { density: 5, ink: 0.5 }, palette: 'Oxblood' },
@@ -595,7 +597,9 @@ const RECIPES = {
       const out = [];
       const D = R.int(2, 4);
       let x = 0;
+      let letter = 0;
       for (const ch of text.toUpperCase().slice(0, 12)) {
+        letter++;
         const g = FONT[ch] ?? FONT[' '];
         for (let row = 0; row < 5; row++) {
           // Merge each row's runs into single boxes.
@@ -607,7 +611,7 @@ const RECIPES = {
             }
             let end = col;
             while (end < 3 && g[row * 3 + end] === '1') end++;
-            out.push(box([x + col, 0, 4 - row], [end - col, D, 1]));
+            out.push({ ...box([x + col, 0, 4 - row], [end - col, D, 1]), g: letter });
             col = end;
           }
         }
@@ -668,10 +672,10 @@ const RECIPES = {
   },
 };
 
-/** One step of ribbon: a sheet from lattice point a to b in the x–z plane, W deep. */
+/** One step of ribbon: a sheet from lattice point a to b in the x–z plane, W wide. */
 function segment(a, b, y, W) {
-  if (a[0] !== b[0]) return box([Math.min(a[0], b[0]), y, a[1]], [1, W, 0], { z: 'u' });
-  return box([a[0], y, Math.min(a[1], b[1])], [0, W, 1], { x: 'v' });
+  if (a[0] !== b[0]) return box([Math.min(a[0], b[0]), y, a[1]], [Math.abs(a[0] - b[0]), W, 0], { z: 'u' });
+  return box([a[0], y, Math.min(a[1], b[1])], [0, W, Math.abs(a[1] - b[1])], { x: 'v' });
 }
 
 // Exposed for the page script (and for tests in Node).

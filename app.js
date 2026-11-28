@@ -6,11 +6,11 @@ const SAVE_KEY = 'corduroy-1';
 const $ = (id) => document.getElementById(id);
 
 const TOOLS = [
-  { id: 'build', name: 'Build', key: 'B', hint: 'Click a face to add a block against it, or the ground to start a new one.' },
+  { id: 'select', name: 'Select', key: 'V', hint: 'Click a block, ribbon or letter. Drag it to move (Shift: up and down), drag a handle to stretch it. Arrow keys nudge, ⌘D duplicates, Delete removes.' },
+  { id: 'build', name: 'Build', key: 'B', hint: 'Click a face to add a block against it, or the ground to start one. Keep dragging to lay a row at the same level.' },
+  { id: 'ribbon', name: 'Ribbon', key: 'D', hint: 'Drag to draw a folded band. [ and ] change its width, even mid-stroke.' },
+  { id: 'style', name: 'Pattern', key: 'P', hint: 'Click a face to step through patterns for that block, ribbon or letter. Shift-click returns it to the panel setting.' },
   { id: 'erase', name: 'Erase', key: 'E', hint: 'Click or drag across blocks to remove them.' },
-  { id: 'style', name: 'Pattern', key: 'P', hint: 'Click a face to step through patterns for that block only. Shift-click returns it to the panel setting.' },
-  { id: 'move', name: 'Move', key: 'M', hint: 'Drag a block across the ground. Hold Shift to lift or lower it.' },
-  { id: 'ribbon', name: 'Ribbon', key: 'D', hint: 'Drag to draw a folded band. Its width is the brush depth.' },
 ];
 
 const VIEWS = [
@@ -37,6 +37,7 @@ function defaults() {
     color: { palette: p.name, paper: p.paper, ink: p.ink, shadeA: p.shade[0], shadeB: p.shade[1], body: 0 },
     tool: 'build',
     brush: [2, 2, 2],
+    ribbon: { width: 4, step: 1 },
   };
 }
 
@@ -44,6 +45,7 @@ let S = defaults();
 try {
   const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
   if (saved?.solids) S = merge(defaults(), saved);
+  if (S.tool === 'move') S.tool = 'select';
 } catch {}
 const fresh = !S.solids.length;
 
@@ -88,6 +90,7 @@ function undo() {
   future.push(JSON.stringify(S.solids));
   S.solids = JSON.parse(past.pop());
   syncHistory();
+  syncOpts();
   changed();
 }
 function redo() {
@@ -95,6 +98,7 @@ function redo() {
   past.push(JSON.stringify(S.solids));
   S.solids = JSON.parse(future.pop());
   syncHistory();
+  syncOpts();
   changed();
 }
 function syncHistory() {
@@ -189,7 +193,8 @@ const clampZoom = (z) => Math.max(4, Math.min(400, z));
 const canvas = $('cv');
 const g = canvas.getContext('2d');
 let last = null; // the last frame, for clicking
-let overlay = null; // a hover outline or the ghost of the next block
+let overlay = null; // what the pointer is over: { kind, ... }, drawn by decorate()
+let sel = []; // the selected blocks, by reference (undo replaces them, which deselects)
 let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 let t0 = performance.now();
 let clock = 0;
@@ -228,19 +233,7 @@ function tick(now) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   last = K.frame(S, W, H, clock);
   K.paintCanvas(g, last.ops, W, H);
-  if (overlay) {
-    g.save();
-    g.lineWidth = 2;
-    g.strokeStyle = S.color.ink;
-    g.setLineDash(overlay.dash ? [5, 4] : []);
-    g.beginPath();
-    overlay.poly.forEach((p, n) => (n ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
-    g.closePath();
-    g.globalCompositeOperation = 'difference';
-    g.strokeStyle = '#ffffff';
-    g.stroke();
-    g.restore();
-  }
+  decorate();
   $('play').hidden = !(S.anim.flow || S.anim.turn);
   $('play').textContent = playing ? 'Pause' : 'Play';
   if (moving()) draw();
@@ -286,11 +279,11 @@ function candidate(pt) {
     const p = [0, 0, 0];
     p[i] = out > 0 ? f.plane : f.plane - s[i];
     for (const j of [0, 1, 2]) if (j !== i) p[j] = Math.round(hit[j] - s[j] / 2);
-    return { p, s };
+    return { p, s, axis: i, plane: f.plane, face: f.poly, hit };
   }
   const hit = toPlane(pt, 2, 0);
   if (!hit) return null;
-  return { p: [Math.round(hit[0] - s[0] / 2), Math.round(hit[1] - s[1] / 2), 0], s };
+  return { p: [Math.round(hit[0] - s[0] / 2), Math.round(hit[1] - s[1] / 2), 0], s, axis: 2, plane: 0, hit };
 }
 
 function hullOf(b) {
@@ -316,12 +309,14 @@ function hullOf(b) {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-const free = (b, except = -1) => !S.solids.some((o, n) => n !== except && K.collide(o, b));
+/** Nothing but the blocks in `skip` is in the way of b. */
+const free = (b, skip = []) => !S.solids.some((o) => !skip.includes(o) && K.collide(o, b));
 
 // ---------- pointer ----------
 const pointers = new Map();
 let gesture = null;
 let spaceDown = false;
+let lastPointer = null;
 
 function pos(e) {
   const r = canvas.getBoundingClientRect();
@@ -352,6 +347,7 @@ canvas.addEventListener('pointermove', (e) => {
   const pt = pos(e);
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, pt);
   if (!gesture) {
+    lastPointer = pt;
     if (e.pointerType === 'mouse') hover(pt);
     return;
   }
@@ -383,6 +379,7 @@ const end = (e) => {
 canvas.addEventListener('pointerup', end);
 canvas.addEventListener('pointercancel', end);
 canvas.addEventListener('pointerleave', () => {
+  lastPointer = null;
   if (!gesture && overlay) {
     overlay = null;
     draw();
@@ -413,27 +410,118 @@ function zoomAt(pt, f) {
 function hover(pt) {
   overlay = null;
   if (!last) return;
+  let cursor = 'crosshair';
   if (S.tool === 'build') {
     const c = candidate(pt);
-    if (c && free(c)) overlay = { poly: hullOf(c), dash: true };
-  } else if (S.tool !== 'ribbon') {
+    if (c) overlay = { kind: 'block', box: c, ok: free(c), face: c.face, grid: c.face ? null : { axis: 2, value: 0, at: c.hit } };
+  } else if (S.tool === 'ribbon') {
+    const r = ribbonStart(pt);
+    if (r) overlay = { kind: 'ribbon', at: r.at, y: r.y, w: r.w, grid: { axis: 1, value: r.y, at: [r.at[0], r.y, r.at[1]] } };
+  } else if (S.tool === 'select') {
+    const h = handleAt(pt);
+    if (h) {
+      overlay = { kind: 'handle', i: h.i };
+      cursor = 'grab';
+    } else {
+      const f = faceAt(pt);
+      if (f) {
+        const b = S.solids[f.si];
+        cursor = 'move';
+        if (!sel.includes(b)) overlay = { kind: 'outline', polys: groupOf(b).map(hullOf) };
+      } else cursor = 'default';
+    }
+  } else {
     const f = faceAt(pt);
-    if (f) overlay = { poly: S.tool === 'style' ? f.poly : hullOf(S.solids[f.si]) };
+    if (f) overlay = S.tool === 'style' ? { kind: 'outline', polys: groupOf(S.solids[f.si]).map((b) => b === S.solids[f.si] ? f.poly : hullOf(b)), face: true } : { kind: 'outline', polys: [hullOf(S.solids[f.si])] };
   }
+  canvas.style.cursor = cursor;
   draw();
+}
+
+/** Where a ribbon drawn from `pt` would start: on the ground plane, or carrying on from a ribbon under the pointer. */
+function ribbonStart(pt) {
+  const f = faceAt(pt);
+  const b = f && S.solids[f.si];
+  const on = b && b.s.includes(0) ? b : null;
+  const y = on ? on.p[1] : 0;
+  const h = toPlane(pt, 1, y);
+  if (!h) return null;
+  const st = S.ribbon.step;
+  return { at: [Math.round(h[0] / st) * st, Math.round(h[2] / st) * st], y, w: on ? on.s[1] : S.ribbon.width, g: on?.g };
 }
 
 function startTool(pt, e) {
   remember();
   const tool = S.tool;
   gesture = { kind: tool, dirty: false };
-  if (tool === 'build') {
-    const c = candidate(pt);
-    if (c && free(c)) {
-      S.solids.push(c);
-      gesture.dirty = true;
-    } else toast('That space is taken.');
+  if (tool === 'select') {
+    const h = handleAt(pt);
+    if (h) {
+      // Pull a face: the selection grows or shrinks along that axis.
+      const orig = sel.map((b) => [b.p[h.i], b.s[h.i]]);
+      const n0 = sel[0].s[h.i];
+      let at = n0;
+      gesture.move = (q) => {
+        const n = Math.max(1, n0 + Math.round(((q[0] - pt[0]) * h.u[0] + (q[1] - pt[1]) * h.u[1]) / h.px));
+        if (n !== at && resize(h.i, n, h.side, orig)) {
+          at = n;
+          gesture.dirty = true;
+          syncOpts();
+          changed();
+        }
+      };
+      return;
+    }
+    const f = faceAt(pt);
+    if (!f) {
+      sel = [];
+      syncOpts();
+      changed();
+      return;
+    }
+    const b = S.solids[f.si];
+    if (!sel.includes(b)) sel = groupOf(b);
+    syncOpts();
+    const origs = sel.map((x) => x.p.slice());
+    const z = b.p[2];
+    const from = toPlane(pt, 2, z);
+    let at = '0,0,0';
+    gesture.move = (q, ev) => {
+      const d = [0, 0, 0];
+      if (ev.shiftKey) d[2] = Math.round(-(q[1] - pt[1]) / (last.scale * Math.abs(last.cam.E[2][1] || 1)));
+      else {
+        const to = toPlane(q, 2, z);
+        if (!from || !to) return;
+        d[0] = Math.round(to[0] - from[0]);
+        d[1] = Math.round(to[1] - from[1]);
+      }
+      if (d.join() !== at && shift(d, origs)) {
+        at = d.join();
+        gesture.dirty = true;
+        changed();
+      }
+    };
     changed();
+  } else if (tool === 'build') {
+    const c = candidate(pt);
+    if (!c) return;
+    const place = (p) => {
+      const nb = { p, s: c.s.slice() };
+      if (!free(nb)) return false;
+      S.solids.push(nb);
+      gesture.dirty = true;
+      return true;
+    };
+    if (!place(c.p)) toast('That space is taken.');
+    changed();
+    // Dragging lays more blocks on the same plane, in brush-sized steps from the first.
+    gesture.move = (q) => {
+      const hit = toPlane(q, c.axis, c.plane);
+      if (!hit) return;
+      const p = c.p.slice();
+      for (const j of [0, 1, 2]) if (j !== c.axis) p[j] = c.p[j] + c.s[j] * Math.round((hit[j] - c.s[j] / 2 - c.p[j]) / c.s[j]);
+      if (!S.solids.some((o) => K.sameBox(o, { p, s: c.s })) && place(p)) changed();
+    };
   } else if (tool === 'erase') {
     const rub = (q) => {
       const f = faceAt(q);
@@ -451,66 +539,40 @@ function startTool(pt, e) {
     if (!f) return;
     const b = S.solids[f.si];
     const a = K.AXES[f.i];
-    if (e.shiftKey) {
-      if (b.st) delete b.st[a];
-    } else {
-      const now = b.st?.[a] ?? S.faces[a];
-      b.st = { ...b.st, [a]: K.MODES[(K.MODES.indexOf(now) + 1) % K.MODES.length] };
-      toast(K.modeTitle(b.st[a], a));
+    const now = b.st?.[a] ?? S.faces[a];
+    const next = K.MODES[(K.MODES.indexOf(now) + 1) % K.MODES.length];
+    for (const m of groupOf(b)) {
+      if (e.shiftKey) {
+        if (m.st) delete m.st[a];
+      } else m.st = { ...m.st, [a]: next };
     }
+    if (!e.shiftKey) toast(K.modeTitle(next, a));
     gesture.dirty = true;
     changed();
-  } else if (tool === 'move') {
-    const f = faceAt(pt);
-    if (!f) return;
-    const b = S.solids[f.si];
-    const from = toPlane(pt, 2, b.p[2]);
-    const orig = b.p.slice();
-    gesture.move = (q, ev) => {
-      let p = orig.slice();
-      if (ev.shiftKey) p[2] = orig[2] + Math.round(-(q[1] - pt[1]) / (last.scale * Math.abs(last.cam.E[2][1] || 1)));
-      else {
-        const to = toPlane(q, 2, orig[2]);
-        if (!from || !to) return;
-        p[0] = orig[0] + Math.round(to[0] - from[0]);
-        p[1] = orig[1] + Math.round(to[1] - from[1]);
-      }
-      const nb = { ...b, p };
-      if (free(nb, f.si) && !p.every((v, n) => v === b.p[n])) {
-        b.p = p;
-        gesture.dirty = true;
-        changed();
-      }
-    };
   } else if (tool === 'ribbon') {
-    const y = 0;
-    const W = S.brush[1];
-    const lattice = (q) => {
-      const h = toPlane(q, 1, y);
-      return h && [Math.round(h[0]), Math.round(h[2])];
-    };
-    let at = lattice(pt);
-    if (!at) return;
+    const r = ribbonStart(pt);
+    if (!r) return;
+    const { y } = r;
+    let at = r.at;
+    const g = r.g ?? nextGroup();
+    const st = S.ribbon.step;
     // Follow the drag on screen: step along whichever axis (x or z, either
-    // way) points most nearly where the pointer has moved, one unit at a time.
+    // way) points most nearly where the pointer has moved, one step at a time.
     const E = last.cam.E;
     const dirs = [
-      [1, 0, E[0]],
-      [-1, 0, E[0].map((v) => -v)],
-      [0, 1, E[2]],
-      [0, -1, E[2].map((v) => -v)],
+      [st, 0, E[0]],
+      [-st, 0, E[0].map((v) => -v)],
+      [0, st, E[2]],
+      [0, -st, E[2].map((v) => -v)],
     ];
-    let anchor = pt.slice();
-    // start from the lattice point itself, not the pixel that was clicked
-    const P0 = [last.origin[0] + last.scale * (at[0] * E[0][0] + y * E[1][0] + at[1] * E[2][0]), last.origin[1] + last.scale * (at[0] * E[0][1] + y * E[1][1] + at[1] * E[2][1])];
-    anchor = P0;
+    let anchor = P3([at[0], y, at[1]]); // the lattice point itself, not the pixel clicked
     gesture.move = (q) => {
       for (let guard = 0; guard < 40; guard++) {
         let best = null;
         let bestT = 0;
         for (const [dx, dz, u] of dirs) {
-          const ux = u[0] * last.scale;
-          const uy = u[1] * last.scale;
+          const ux = u[0] * last.scale * st;
+          const uy = u[1] * last.scale * st;
           const len2 = ux * ux + uy * uy;
           if (len2 < 4) continue;
           const t = ((q[0] - anchor[0]) * ux + (q[1] - anchor[1]) * uy) / len2;
@@ -521,7 +583,8 @@ function startTool(pt, e) {
         }
         if (!best || bestT < 0.75) break;
         const nx = [at[0] + best[0], at[1] + best[1]];
-        const seg = K.segment(at, nx, y, W);
+        // the width is read every step, so [ and ] mid-stroke change it from here on
+        const seg = { ...K.segment(at, nx, y, S.ribbon.width), g };
         if (!S.solids.some((o) => K.sameBox(o, seg)) && free(seg)) {
           S.solids.push(seg);
           gesture.dirty = true;
@@ -531,6 +594,296 @@ function startTool(pt, e) {
       }
       changed();
     };
+  }
+}
+
+// ---------- selection ----------
+const AXIS_LETTER = ['W', 'D', 'H'];
+const groupOf = (b) => (b.g ? S.solids.filter((o) => o.g === b.g) : [b]);
+const nextGroup = () => S.solids.reduce((m, b) => Math.max(m, b.g ?? 0), 0) + 1;
+
+/** Screen point of a world point. */
+function P3(q) {
+  const E = last.cam.E;
+  return [last.origin[0] + last.scale * (q[0] * E[0][0] + q[1] * E[1][0] + q[2] * E[2][0]), last.origin[1] + last.scale * (q[0] * E[0][1] + q[1] * E[1][1] + q[2] * E[2][1])];
+}
+
+function bounds(list) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const b of list)
+    for (let i = 0; i < 3; i++) {
+      lo[i] = Math.min(lo[i], b.p[i]);
+      hi[i] = Math.max(hi[i], b.p[i] + b.s[i]);
+    }
+  return { lo, hi };
+}
+
+/** An axis the selection can be stretched along: every member spans the same range on it. */
+const stretchable = (list, i) => list.length > 0 && list.every((b) => b.s[i] > 0 && b.p[i] === list[0].p[i] && b.s[i] === list[0].s[i]);
+
+/** Stretch handles: one per visible face the selection can be pulled along. */
+function handles() {
+  sel = sel.filter((b) => S.solids.includes(b));
+  if (!sel.length || !last) return [];
+  const { lo, hi } = bounds(sel);
+  const out = [];
+  for (let i = 0; i < 3; i++) {
+    const V = last.cam.V[i];
+    if (!V || !stretchable(sel, i)) continue;
+    const e = last.cam.E[i];
+    const len = Math.hypot(e[0], e[1]);
+    if (len < 0.2) continue;
+    const side = V > 0 ? 1 : -1;
+    const q = lo.map((v, n) => (v + hi[n]) / 2);
+    q[i] = side > 0 ? hi[i] : lo[i];
+    const u = [(e[0] / len) * side, (e[1] / len) * side];
+    const from = P3(q);
+    out.push({ i, side, from, at: [from[0] + u[0] * 26, from[1] + u[1] * 26], u, px: len * last.scale });
+  }
+  return out;
+}
+const handleAt = (pt) => handles().find((h) => Math.hypot(pt[0] - h.at[0], pt[1] - h.at[1]) < 12);
+
+/** Set the selection's size on one axis, growing from the given side. False if it would collide. */
+function resize(i, n, side, orig = sel.map((b) => [b.p[i], b.s[i]])) {
+  n = Math.max(1, Math.min(40, n));
+  const next = sel.map((b, k) => {
+    const p = b.p.slice();
+    const sz = b.s.slice();
+    sz[i] = n;
+    if (side < 0) p[i] = orig[k][0] + orig[k][1] - n;
+    return { p, s: sz };
+  });
+  if (!next.every((nb) => free(nb, sel))) return false;
+  sel.forEach((b, k) => {
+    b.p = next[k].p;
+    b.s = next[k].s;
+  });
+  return true;
+}
+
+/** Move the selection by a whole-unit offset. False if it would collide. */
+function shift(d, origs = sel.map((b) => b.p.slice())) {
+  const next = sel.map((b, k) => ({ p: origs[k].map((v, n) => v + d[n]), s: b.s }));
+  if (next.some((nb) => nb.p[2] < 0) || !next.every((nb) => free(nb, sel))) return false;
+  sel.forEach((b, k) => (b.p = next[k].p));
+  return true;
+}
+
+function duplicate() {
+  if (!sel.length) return;
+  remember();
+  const { lo, hi } = bounds(sel);
+  // Step out along whichever ground axis points most to the right on screen.
+  const E = last.cam.E;
+  const a = Math.abs(E[0][0]) >= Math.abs(E[1][0]) ? 0 : 1;
+  const dir = E[a][0] >= 0 ? 1 : -1;
+  const g = sel[0].g ? nextGroup() : undefined;
+  for (let n = 1; n < 30; n++) {
+    const d = [0, 0, 0];
+    d[a] = dir * n * Math.max(1, hi[a] - lo[a] + 1);
+    const copies = sel.map((b) => ({ ...JSON.parse(JSON.stringify(b)), p: b.p.map((v, m) => v + d[m]), ...(g ? { g } : {}) }));
+    if (copies.every((c) => free(c))) {
+      S.solids.push(...copies);
+      sel = copies;
+      changed();
+      syncOpts();
+      return;
+    }
+  }
+  past.pop();
+  syncHistory();
+  toast('No room for a copy.');
+}
+
+function removeSelection() {
+  if (!sel.length) return;
+  remember();
+  S.solids = S.solids.filter((b) => !sel.includes(b));
+  sel = [];
+  changed();
+  syncOpts();
+}
+
+/** Arrow keys: step along the ground axis that best matches the arrow on screen. */
+function nudge(key, lift) {
+  const d = [0, 0, 0];
+  if (lift) d[2] = key === 'arrowup' ? 1 : key === 'arrowdown' ? -1 : 0;
+  else {
+    const want = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
+    let best = -Infinity;
+    for (const a of [0, 1])
+      for (const sgn of [1, -1]) {
+        const e = last.cam.E[a];
+        const l = Math.hypot(e[0], e[1]) || 1;
+        const dot = ((e[0] * want[0] + e[1] * want[1]) / l) * sgn;
+        if (dot > best) {
+          best = dot;
+          d.fill(0);
+          d[a] = sgn;
+        }
+      }
+  }
+  if (!d.some(Boolean)) return;
+  remember();
+  if (!shift(d)) {
+    past.pop();
+    syncHistory();
+    toast('Blocked.');
+  }
+  changed();
+}
+
+// ---------- guides drawn over the scene ----------
+function decorate() {
+  const hs = S.tool === 'select' ? handles() : [];
+  const o = overlay;
+  if (!o && !sel.length) return;
+  g.save();
+  const ink = (w, dash = []) => {
+    g.lineWidth = w;
+    g.setLineDash(dash);
+    g.strokeStyle = '#ffffff';
+    g.fillStyle = '#ffffff';
+    g.globalCompositeOperation = 'difference';
+  };
+  const path = (poly) => {
+    g.beginPath();
+    poly.forEach((p, n) => (n ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+    g.closePath();
+  };
+  const line = (a, b) => {
+    g.beginPath();
+    g.moveTo(a[0], a[1]);
+    g.lineTo(b[0], b[1]);
+    g.stroke();
+  };
+
+  // A patch of grid on the plane being worked on, fading out from the pointer.
+  if (o?.grid) {
+    const { axis, value, at, r = 5 } = o.grid;
+    const j = (axis + 1) % 3;
+    const k = (axis + 2) % 3;
+    const cj = Math.round(at[j]);
+    const ck = Math.round(at[k]);
+    g.lineWidth = 1;
+    g.globalCompositeOperation = 'difference';
+    for (const [u, v] of [
+      [j, k],
+      [k, j],
+    ]) {
+      const c = u === j ? cj : ck;
+      const cv = u === j ? ck : cj;
+      for (let n = -r; n <= r; n++) {
+        const a = [0, 0, 0];
+        const b = [0, 0, 0];
+        a[axis] = b[axis] = value;
+        a[u] = b[u] = c + n;
+        a[v] = cv - r;
+        b[v] = cv + r;
+        const fade = 1 - Math.abs(n) / (r + 1);
+        g.strokeStyle = `rgba(255,255,255,${(0.4 * fade).toFixed(3)})`;
+        line(P3(a), P3(b));
+      }
+    }
+  }
+
+  if (o?.kind === 'block') {
+    // The ghost of the next block, its footprint on the ground and lines down to it.
+    const c = o.box;
+    const ok = o.ok;
+    if (c.p[2] > 0) {
+      const foot = [
+        [c.p[0], c.p[1], 0],
+        [c.p[0] + c.s[0], c.p[1], 0],
+        [c.p[0] + c.s[0], c.p[1] + c.s[1], 0],
+        [c.p[0], c.p[1] + c.s[1], 0],
+      ];
+      g.globalAlpha = 0.18;
+      ink(1);
+      path(foot.map(P3));
+      g.fill();
+      g.globalAlpha = 0.6;
+      ink(1, [2, 3]);
+      for (const q of foot) line(P3(q), P3([q[0], q[1], c.p[2]]));
+      g.globalAlpha = 1;
+    }
+    ink(2, ok ? [5, 4] : [2, 4]);
+    path(hullOf(c));
+    g.stroke();
+    if (o.face) {
+      g.globalAlpha = 0.25;
+      ink(1);
+      path(o.face);
+      g.fill();
+      g.globalAlpha = 1;
+    }
+    label(P3([c.p[0] + c.s[0] / 2, c.p[1] + c.s[1] / 2, c.p[2] + c.s[2]]), ok ? `${c.s.join(' × ')}  ·  level ${c.p[2]}` : 'Taken');
+  } else if (o?.kind === 'ribbon') {
+    // Where the band will start, and how wide it will be.
+    const { at, y, w } = o;
+    const a = P3([at[0], y, at[1]]);
+    const b = P3([at[0], y + w, at[1]]);
+    ink(3);
+    line(a, b);
+    for (const q of [a, b]) {
+      g.beginPath();
+      g.arc(q[0], q[1], 3.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    label([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], `Width ${w}  ·  [ ]`);
+  } else if (o?.kind === 'outline') {
+    ink(o.face ? 2 : 1.5, [4, 3]);
+    for (const poly of o.polys) {
+      path(poly);
+      g.stroke();
+    }
+  }
+
+  if (sel.length) {
+    ink(1.5);
+    for (const b of sel) {
+      path(hullOf(b));
+      g.stroke();
+    }
+    for (const h of hs) {
+      ink(1.5);
+      line(h.from, h.at);
+      g.beginPath();
+      g.arc(h.at[0], h.at[1], 6.5, 0, Math.PI * 2);
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = '#0d0d0c';
+      g.fill();
+      g.strokeStyle = '#e7e1d4';
+      g.setLineDash([]);
+      g.stroke();
+      const hot = o?.kind === 'handle' && o.i === h.i;
+      if (hot) {
+        g.fillStyle = '#e7e1d4';
+        g.fill();
+      }
+      label([h.at[0] + h.u[0] * 22, h.at[1] + h.u[1] * 22], `${AXIS_LETTER[h.i]} ${sel[0].s[h.i]}`);
+    }
+  }
+  g.restore();
+
+  function label(at, text) {
+    g.save();
+    g.globalCompositeOperation = 'source-over';
+    g.setLineDash([]);
+    g.font = '500 11px Jobbing, system-ui, sans-serif';
+    const w = g.measureText(text).width + 12;
+    const x = Math.round(at[0] - w / 2);
+    const y = Math.round(at[1] - 26);
+    g.fillStyle = '#0d0d0cdd';
+    g.beginPath();
+    g.roundRect(x, y, w, 18, 3);
+    g.fill();
+    g.fillStyle = '#e7e1d4';
+    g.textBaseline = 'middle';
+    g.fillText(text, x + 6, y + 9.5);
+    g.restore();
   }
 }
 
@@ -663,16 +1016,57 @@ $('views').addEventListener('click', (e) => {
   changed();
 });
 
-$('brush').innerHTML = ['W', 'D', 'H']
-  .map((l, i) => `<span class="stepper"><b>${l}</b><button type="button" data-b="${i}" data-d="-1" aria-label="Smaller ${l}">−</button><output id="brush-${i}"></output><button type="button" data-b="${i}" data-d="1" aria-label="Larger ${l}">+</button></span>`)
-  .join('');
-$('brush').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-b]');
+// The options for the tool in hand, floating above the tool bar.
+const stepper = (op, label, value, title) =>
+  `<span class="stepper" title="${title}"><b>${label}</b><button type="button" data-op="${op}" data-d="-1" aria-label="Less ${title}">−</button><output>${value}</output><button type="button" data-op="${op}" data-d="1" aria-label="More ${title}">+</button></span>`;
+function syncOpts() {
+  const el = $('opts');
+  let html = '';
+  if (S.tool === 'build') html = ['width', 'depth', 'height'].map((t, i) => stepper('brush' + i, AXIS_LETTER[i], S.brush[i], 'block ' + t)).join('');
+  else if (S.tool === 'ribbon') html = stepper('rwidth', 'Width', S.ribbon.width, 'ribbon width') + stepper('rstep', 'Fold', S.ribbon.step, 'fold length');
+  else if (S.tool === 'select') {
+    sel = sel.filter((b) => S.solids.includes(b));
+    if (!sel.length) html = '<span class="muted">Click a block, ribbon or letter</span>';
+    else {
+      const what = sel.length > 1 ? (sel.some((b) => b.s.includes(0)) ? 'Ribbon' : 'Group') : 'Block';
+      html =
+        `<span class="muted">${what}</span>` +
+        [0, 1, 2]
+          .filter((i) => stretchable(sel, i))
+          .map((i) => stepper('size' + i, sel.some((b) => b.s.includes(0)) && i === 1 ? 'Width' : AXIS_LETTER[i], sel[0].s[i], ['width', 'depth', 'height'][i]))
+          .join('') +
+        '<button type="button" class="act" data-act="dup" title="Duplicate (⌘D)">Copy</button><button type="button" class="act" data-act="del" title="Delete (⌫)">Delete</button>';
+    }
+  }
+  el.innerHTML = html;
+  el.hidden = !html;
+}
+$('opts').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
   if (!b) return;
-  S.brush[+b.dataset.b] = Math.max(1, Math.min(8, S.brush[+b.dataset.b] + +b.dataset.d));
-  syncControls();
-  changed();
+  if (b.dataset.act === 'dup') return duplicate();
+  if (b.dataset.act === 'del') return removeSelection();
+  bump(b.dataset.op, +b.dataset.d);
 });
+/** Step one option; shared by the option bar and the [ ] keys. */
+function bump(op, d) {
+  if (op.startsWith('brush')) S.brush[+op[5]] = K.clamp(S.brush[+op[5]] + d, 1, 12);
+  else if (op === 'rwidth') S.ribbon.width = K.clamp(S.ribbon.width + d, 1, 24);
+  else if (op === 'rstep') S.ribbon.step = K.clamp(S.ribbon.step + d, 1, 4);
+  else if (op.startsWith('size')) {
+    const i = +op[4];
+    if (!sel.length || !stretchable(sel, i)) return;
+    remember();
+    if (!resize(i, sel[0].s[i] + d, 1)) {
+      past.pop();
+      syncHistory();
+      toast('Blocked.');
+    }
+  }
+  syncOpts();
+  if (last && !gesture && lastPointer) hover(lastPointer);
+  changed();
+}
 
 $('tools').innerHTML = TOOLS.map((t) => `<button type="button" data-t="${t.id}" title="${t.hint}">${t.name}<kbd>${t.key}</kbd></button>`).join('');
 $('tools').addEventListener('click', (e) => {
@@ -682,6 +1076,7 @@ $('tools').addEventListener('click', (e) => {
 function setTool(id) {
   S.tool = id;
   overlay = null;
+  if (id !== 'select') sel = [];
   syncControls();
   changed();
 }
@@ -700,7 +1095,7 @@ function syncControls() {
   document.querySelectorAll('.modes').forEach((el) => el.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === S.faces[el.dataset.axis])));
   document.querySelectorAll('#recipes [data-r]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.r === S.recipe));
   document.querySelectorAll('#tools [data-t]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.t === S.tool));
-  S.brush.forEach((v, i) => ($('brush-' + i).textContent = v));
+  syncOpts();
   $('recipe-note').textContent = K.RECIPES[S.recipe]?.note ?? '';
   $('glyph-text').hidden = S.recipe !== 'glyph';
   $('glyph-text').value = S.text;
@@ -732,6 +1127,11 @@ addEventListener('keydown', (e) => {
     e.shiftKey ? redo() : undo();
     return;
   }
+  if ((e.metaKey || e.ctrlKey) && k === 'd' && sel.length) {
+    e.preventDefault();
+    duplicate();
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (k === ' ') {
     e.preventDefault();
@@ -739,8 +1139,27 @@ addEventListener('keydown', (e) => {
     if (S.anim.flow || S.anim.turn) $('play').click();
     return;
   }
-  const t = TOOLS.find((x) => x.key.toLowerCase() === k);
+  const t = TOOLS.find((x) => x.key.toLowerCase() === k) ?? (k === 'm' ? TOOLS[0] : null);
   if (t) setTool(t.id);
+  else if (k === '[' || k === ']') {
+    const d = k === '[' ? -1 : 1;
+    if (S.tool === 'ribbon') bump('rwidth', d);
+    else if (S.tool === 'build') [0, 1, 2].forEach((i) => bump('brush' + i, d));
+    else if (S.tool === 'select' && sel.length) {
+      const i = [1, 2, 0].find((a) => stretchable(sel, a));
+      if (i !== undefined) bump('size' + i, d);
+    }
+  } else if ((k === 'backspace' || k === 'delete') && sel.length) {
+    e.preventDefault();
+    removeSelection();
+  } else if (k === 'escape' && sel.length) {
+    sel = [];
+    syncOpts();
+    changed();
+  } else if (k.startsWith('arrow') && S.tool === 'select' && sel.length) {
+    e.preventDefault();
+    nudge(k, e.shiftKey);
+  }
   else if (k === 'f') $('fit').click();
   else if (k === 'n') $('regen').click();
   else if (k === 'r') restyle();
