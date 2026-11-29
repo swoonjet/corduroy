@@ -32,7 +32,7 @@ function defaults() {
     view: { proj: 'axo', theta: 45, elev: 35.264, obAngle: 45, obDepth: 0.7, zoom: 40, panX: 0, panY: 0 },
     faces: { x: 'nest', y: 'nest', z: 'nest' },
     lines: { density: 2.5, ink: 0.55, phase: 0, taper: 0 },
-    anim: { flow: 0, wave: 0, turn: 0 },
+    anim: { on: true, flow: 0, wave: 0, turn: 0 },
     field: { mode: 'vertical', gap: 0.45, strength: 1, flows: false },
     color: { palette: p.name, paper: p.paper, ink: p.ink, shadeA: p.shade[0], shadeB: p.shade[1], body: 0 },
     tool: 'build',
@@ -195,7 +195,7 @@ const g = canvas.getContext('2d');
 let last = null; // the last frame, for clicking
 let overlay = null; // what the pointer is over: { kind, ... }, drawn by decorate()
 let sel = []; // the selected blocks, by reference (undo replaces them, which deselects)
-let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+let playing = S.anim.on && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 let t0 = performance.now();
 let clock = 0;
 let raf = 0;
@@ -234,8 +234,6 @@ function tick(now) {
   last = K.frame(S, W, H, clock);
   K.paintCanvas(g, last.ops, W, H);
   decorate();
-  $('play').hidden = !(S.anim.flow || S.anim.turn);
-  $('play').textContent = playing ? 'Pause' : 'Play';
   if (moving()) draw();
 }
 
@@ -908,6 +906,11 @@ document.querySelectorAll('input[data-bind]').forEach((el) => {
   el.addEventListener('input', () => {
     let v = el.type === 'checkbox' ? el.checked : el.type === 'color' ? el.value : +el.value;
     setPath(path, v);
+    if (path.startsWith('anim.') && !playing) {
+      playing = S.anim.on = true;
+      t0 = performance.now();
+      syncMotion();
+    }
     if (el.type === 'range') syncRange(path);
     if (el.type === 'color') S.color.palette = null, syncSwatches();
     changed();
@@ -1096,6 +1099,7 @@ function syncControls() {
   document.querySelectorAll('#recipes [data-r]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.r === S.recipe));
   document.querySelectorAll('#tools [data-t]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.t === S.tool));
   syncOpts();
+  syncMotion();
   $('recipe-note').textContent = K.RECIPES[S.recipe]?.note ?? '';
   $('glyph-text').hidden = S.recipe !== 'glyph';
   $('glyph-text').value = S.text;
@@ -1113,11 +1117,27 @@ $('fit').onclick = () => {
   fit();
   changed();
 };
-$('play').onclick = () => {
-  playing = !playing;
+/** Motion on or off. Off freezes the stripes where they are (handy before exporting). */
+function setPlaying(on) {
+  playing = on;
+  S.anim.on = on;
+  // Switching on with nothing set would do nothing visible, so start a gentle flow.
+  if (on && !S.anim.flow && !S.anim.turn) S.anim.flow = 0.4;
   t0 = performance.now();
-  draw();
-};
+  syncControls();
+  changed();
+}
+function syncMotion() {
+  $('play').textContent = playing ? 'Motion off' : 'Motion on';
+  $('play').setAttribute('aria-pressed', playing);
+  document.querySelectorAll('#motion button').forEach((b) => b.setAttribute('aria-pressed', (b.dataset.on === '1') === playing));
+  document.body.classList.toggle('motion-off', !playing);
+}
+$('play').onclick = () => setPlaying(!playing);
+$('motion').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-on]');
+  if (b) setPlaying(b.dataset.on === '1');
+});
 
 addEventListener('keydown', (e) => {
   if (e.target.closest('input, select, textarea')) return;
@@ -1136,7 +1156,7 @@ addEventListener('keydown', (e) => {
   if (k === ' ') {
     e.preventDefault();
     spaceDown = true;
-    if (S.anim.flow || S.anim.turn) $('play').click();
+    setPlaying(!playing);
     return;
   }
   const t = TOOLS.find((x) => x.key.toLowerCase() === k) ?? (k === 'm' ? TOOLS[0] : null);
