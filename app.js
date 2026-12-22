@@ -24,7 +24,7 @@ const VIEWS = [
 function defaults() {
   const p = K.PALETTES[0];
   return {
-    recipe: 'cascade',
+    recipe: 'ribbon',
     seed: 11,
     text: 'CORD',
     solids: [],
@@ -1249,7 +1249,8 @@ syncControls();
 syncHistory();
 requestAnimationFrame(() => {
   if (fresh) {
-    S.solids = K.RECIPES.cascade.build(K.rng(S.seed), S.text);
+    S.solids = K.RECIPES[S.recipe].build(K.rng(S.seed), S.text);
+    applyStyle(K.RECIPES[S.recipe].style);
     fit();
   }
   syncControls();
